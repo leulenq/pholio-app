@@ -1,13 +1,25 @@
 # Pholio
 
-**A full-stack talent portfolio and agency management platform for the modeling industry.**
+Talent portfolios and casting for the modeling industry. Talent build a portfolio and apply to agencies; agencies review submissions, run castings and sign talent. Live at [app.pholio.studio](https://app.pholio.studio), with public launch in January 2027.
 
-Pholio connects talent with agencies through polished digital portfolios, AI-assisted photo curation, PDF comp card generation, and a streamlined casting workflow — all in one platform. The talent surface is cinematic and tactile; the agency surface is dense and authoritative. Both share a warm editorial identity built on cream, gold, and serif type.
+Built by [Leul Enquanhone](https://www.linkedin.com/in/leulenquanhone), co-founder and lead engineer.
 
-> [!IMPORTANT]  
-> **🚧 Repository Boundaries**  
-> This repository (`pholio-app`) is the **application product repo only**. It contains the backend API and the React SPA dashboard.  
-> **All marketing-site content and legal pages** (TOS, Privacy Policy, etc.) belong in the completely separate `pholio-site` repository.
+| Agency submissions | Client picks |
+|---|---|
+| ![Agency submissions desk](docs/readme/agency-submissions.jpg) | ![Client picking talent from a shortlist](docs/readme/client-picks.jpg) |
+
+<sub>Screens use demo talent and demo agencies.</sub>
+
+## What I built
+
+- **The whole stack:** a React 19 web app and a Node.js/Express + PostgreSQL API in this repo, plus a SwiftUI iOS app in a separate repo.
+- **Natural-language talent search (Discover):** an agency types a brief; an LLM turns it into schema-validated constraints on attributes talent chose to share, and talent are filtered against them. An embedding-based ranking layer (pgvector, merged with keyword results by reciprocal-rank fusion, with a reason for each match) is built behind a feature flag.
+- **Consent and privacy:** face, age and body attributes stay out of search, and AI features run only with talent consent.
+- **Talent tools:** portfolios, AI photo curation, print-ready PDF comp cards, public portfolio pages, and applications to agencies.
+- **Agency tools:** submission review, casting boards, messaging and team roles.
+- **Billing:** Stripe subscriptions with webhook-driven lifecycle handling.
+
+The marketing site and legal pages live in the separate `pholio-site` repo.
 
 ---
 
@@ -185,7 +197,6 @@ SMTP_USER=
 SMTP_PASS=
 
 # Business Logic
-COMMISSION_RATE=0.25
 MAX_UPLOAD_MB=8
 PDF_BASE_URL=http://localhost:3000
 ```
@@ -230,7 +241,6 @@ S3_BUCKET_NAME=...
 
 GROQ_API_KEY=...
 OPENAI_API_KEY=...
-COMMISSION_RATE=0.25
 MAX_UPLOAD_MB=8
 ```
 
