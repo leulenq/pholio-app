@@ -1,3 +1,21 @@
+# Multiple professions · 2026-12-30
+
+- [x] Add person-owned storage for one to three ordered professions and a revision, with no backfill.
+- [x] Add `professions`, `professionsRevision` and `suggestedProfession` to `GET /api/account/context`.
+- [x] Add `PUT /api/account/professions` for personal sessions, with an atomic revision check.
+- [x] Allowlist the exact native write and apply the web same-origin guard, including path aliases.
+- [x] Include the new tables in the person's data export.
+- [x] Test selection, conflicts, races, isolation, eligibility, transport security and unchanged event intake.
+- [x] Document the [professions contract](../docs/ios-professions-api.md).
+
+## Review
+
+The approved defaults are implemented on the server. Existing accounts stay empty until the person saves. The legacy `model` discipline is offered only as a separate suggestion. Team sessions cannot write, and saving changes no other table.
+
+Through the isolated npm runner, 307 of 309 tests passed across 17 targeted suites, including all 54 professions tests. The two failures are outside this change: an expired 2026-09 date fixture in `pick-share-token` and an external comp-card erasure case in `account-deletion`.
+
+Limits: saves require completed onboarding. Legacy profile completeness still applies modeling checks to everyone. SQLite serializes transactions, so PostgreSQL race behavior rests on the conditional update and was not run. The migration must run before saves work. The professions implementation is in local commit `2c445a7`. A separate integration run passed all 112 tests in seven suites covering accounts, native sessions, applications, origin checks and export.
+
 # Native applicant sign-in · 2026-12-30
 
 - [x] Exchange a verified Firebase identity for an opaque device credential. Reuse the session registry and existing eligibility gates.
