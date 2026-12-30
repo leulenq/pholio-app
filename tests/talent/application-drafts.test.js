@@ -86,7 +86,9 @@ describe("application drafts", () => {
 
   beforeAll(async () => {
     await knex.migrate.latest();
-    await publishRegistry(knex, validateRegistry());
+    // Exercise the published snapshot, independent of its next review date.
+    const { publishedOn } = require("../../data/spec-registry/v1/manifest.json");
+    await publishRegistry(knex, validateRegistry({ asOf: new Date(publishedOn) }));
     const fordRevision = await getCurrentRevision(
       knex,
       "ford-models:selected-city-online",

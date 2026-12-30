@@ -1,7 +1,7 @@
 const {
   validateSubmissionPackage,
 } = require("../../src/domains/talent/services/validate-submission-package");
-const { daysAgo } = require("./pits-product-harness");
+const { daysAgo, NOW } = require("./pits-product-harness");
 
 const BASE_PROFILE = {
   first_name: "Alex",
@@ -42,6 +42,10 @@ const MINOR_PACKAGE_IMAGES = [
 ];
 
 describe("validateSubmissionPackage", () => {
+  // Compare the harness's digital capture dates with that same reference day.
+  beforeAll(() => { jest.useFakeTimers({ now: NOW }); });
+  afterAll(() => { jest.useRealTimers(); });
+
   test("rejects portfolio-only book frames", () => {
     const result = validateSubmissionPackage(BASE_PROFILE, [
       {

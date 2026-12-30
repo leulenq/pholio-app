@@ -85,6 +85,7 @@ const {
 const {
   recordLegalAcceptance,
 } = require("../../src/shared/lib/legal-acceptance");
+const { eventCallDTO } = require("../../src/domains/agency/services/open-call-brief");
 const {
   CALL_KINDS,
   COMPENSATION_TYPES,
@@ -287,6 +288,7 @@ async function mintClaim(linkId) {
   await knex("agency_open_call_claims").insert({
     id: uuidv4(),
     link_id: linkId,
+    call_purpose: CALL_KINDS.EVENT_CASTING,
     agency_id: ORGANIZER_ID,
     profile_id: PROFILE_ID,
     status: "active",
@@ -294,7 +296,7 @@ async function mintClaim(linkId) {
   });
 }
 
-function submitBody({ linkId, availability = AVAILABILITY, walkVideoUrl = WALK_VIDEO }) {
+function submitBody({ linkId, eventTermsRevision, availability = AVAILABILITY, walkVideoUrl = WALK_VIDEO }) {
   const imageIds = [HEADSHOT_ID, FULL_LENGTH_ID];
   return {
     agencyId: ORGANIZER_ID,
@@ -322,6 +324,7 @@ function submitBody({ linkId, availability = AVAILABILITY, walkVideoUrl = WALK_V
         imageIds,
         note: "",
         openCallLinkId: linkId,
+        eventTermsRevision,
         availability,
         walkVideoUrl,
       }),
@@ -331,10 +334,11 @@ function submitBody({ linkId, availability = AVAILABILITY, walkVideoUrl = WALK_V
 
 async function submitToCall(linkId, overrides = {}) {
   await mintClaim(linkId);
+  const link = await knex("agency_open_call_links").where({ id: linkId }).first();
   return request(talentApp)
     .post("/api/talent/applications")
     .set("Accept", "application/json")
-    .send(submitBody({ linkId, ...overrides }));
+    .send(submitBody({ linkId, eventTermsRevision: eventCallDTO(link).consentRevision, ...overrides }));
 }
 
 /** Every funnel row of one type for one call, newest last. */

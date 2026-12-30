@@ -45,6 +45,8 @@ describe("agency open call claims", () => {
   const userId = uuidv4();
   const profileId = uuidv4();
   const invitingAgencyId = uuidv4();
+  const memberUserId = uuidv4();
+  const agencyMembershipId = uuidv4();
   const otherAgencyId = uuidv4();
   const thirdAgencyId = uuidv4();
   const linkId = uuidv4();
@@ -126,8 +128,8 @@ describe("agency open call claims", () => {
         ...acceptedLegal(),
       },
       {
-        id: invitingAgencyId,
-        email: `open-call-agency-${invitingAgencyId}@example.com`,
+        id: memberUserId,
+        email: `open-call-agency-${memberUserId}@example.com`,
         password_hash: "x",
         role: "AGENCY",
       },
@@ -177,13 +179,20 @@ describe("agency open call claims", () => {
         open_boards: JSON.stringify(["editorial"]),
       },
     ]);
+    await knex("agency_memberships").insert({
+      id: agencyMembershipId,
+      agency_id: invitingAgencyId,
+      user_id: memberUserId,
+      membership_role: "OWNER",
+      status: "ACTIVE",
+    });
     await knex("agency_open_call_links").insert({
       id: linkId,
       agency_id: invitingAgencyId,
       code: linkCode,
       label: "Website",
       status: "active",
-      created_by_user_id: invitingAgencyId,
+      created_by_user_id: memberUserId,
     });
     await knex("image_sets").insert({
       id: imageSetId,
@@ -256,11 +265,12 @@ describe("agency open call claims", () => {
       .delete();
     await knex("images").where({ profile_id: profileId }).delete();
     await knex("image_sets").where({ profile_id: profileId }).delete();
+    await knex("agency_memberships").where({ id: agencyMembershipId }).delete();
     await knex("agencies")
       .whereIn("id", [invitingAgencyId, otherAgencyId, thirdAgencyId])
       .delete();
     await knex("profiles").where({ id: profileId }).delete();
-    await knex("users").whereIn("id", [userId, invitingAgencyId]).delete();
+    await knex("users").whereIn("id", [userId, memberUserId]).delete();
     await knex.destroy();
   });
 
@@ -300,6 +310,9 @@ describe("agency open call claims", () => {
   function withAgencySession() {
     return withSession({
       userId: invitingAgencyId,
+      agencyId: invitingAgencyId,
+      memberUserId,
+      agencyMembershipId,
       role: "AGENCY",
       agencyMembershipRole: "OWNER",
       // requireAgencyOnboardingComplete reads this straight off the session and

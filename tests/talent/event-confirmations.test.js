@@ -41,6 +41,7 @@ const {
   recordSubmissionProgramAcknowledgment,
 } = require("../../src/shared/lib/submission-program");
 const { recordLegalAcceptance } = require("../../src/shared/lib/legal-acceptance");
+const { eventCallDTO } = require("../../src/domains/agency/services/open-call-brief");
 const {
   CALL_KINDS,
   COMPENSATION_TYPES,
@@ -75,6 +76,7 @@ const {
 
 const TALENT_USER_ID = uuidv4();
 const AGENCY_USER_ID = uuidv4();
+const MEMBERSHIP_ID = uuidv4();
 const PROFILE_ID = uuidv4();
 const ORGANIZER_ID = uuidv4();
 const BROOKLYN_LINK_ID = uuidv4();
@@ -155,7 +157,7 @@ async function seed() {
     org_kind: "event_organizer",
   });
   await knex("agency_memberships").insert({
-    id: uuidv4(),
+    id: MEMBERSHIP_ID,
     agency_id: ORGANIZER_ID,
     user_id: AGENCY_USER_ID,
     membership_role: "OWNER",
@@ -219,6 +221,7 @@ async function mintClaim(linkId) {
   await knex("agency_open_call_claims").insert({
     id,
     link_id: linkId,
+    call_purpose: CALL_KINDS.EVENT_CASTING,
     agency_id: ORGANIZER_ID,
     profile_id: PROFILE_ID,
     status: "active",
@@ -227,7 +230,7 @@ async function mintClaim(linkId) {
   return id;
 }
 
-function submitBody({ linkId, availability = AVAILABILITY, walkVideoUrl = WALK_VIDEO }) {
+function submitBody({ linkId, eventTermsRevision, availability = AVAILABILITY, walkVideoUrl = WALK_VIDEO }) {
   const imageIds = [HEADSHOT_ID, FULL_LENGTH_ID];
   return {
     agencyId: ORGANIZER_ID,
@@ -255,6 +258,7 @@ function submitBody({ linkId, availability = AVAILABILITY, walkVideoUrl = WALK_V
         imageIds,
         note: "",
         openCallLinkId: linkId,
+        eventTermsRevision,
         availability,
         walkVideoUrl,
       }),
@@ -275,7 +279,9 @@ beforeAll(async () => {
   app.use((req, _res, next) => {
     req.session = req.headers["x-actor"] === "agency"
       ? {
-          userId: AGENCY_USER_ID,
+          userId: ORGANIZER_ID,
+          memberUserId: AGENCY_USER_ID,
+          agencyMembershipId: MEMBERSHIP_ID,
           role: "AGENCY",
           agencyId: ORGANIZER_ID,
           agencyMembershipRole: "OWNER",
@@ -301,10 +307,11 @@ beforeEach(() => {
 
 async function submitToCall(linkId, overrides = {}) {
   await mintClaim(linkId);
+  const link = await knex("agency_open_call_links").where({ id: linkId }).first();
   return request(app)
     .post("/api/talent/applications")
     .set("Accept", "application/json")
-    .send(submitBody({ linkId, ...overrides }));
+    .send(submitBody({ linkId, eventTermsRevision: eventCallDTO(link).consentRevision, ...overrides }));
 }
 
 describe("event submission", () => {
@@ -677,30 +684,10 @@ describe("the organizer can never record the applicant's answer", () => {
   );
 });
 
-describe("event calls are 18+ at the front door, not just at the designer's", () => {
-  /*
-   * Ruling R8 makes event calls adults-only, and until now only the far end of
-   * the pipeline acted on it: `pick-share.js` runs `applyMinorSubmissionFilter`
-   * with `force: true`, because a designer can never hold the guardian
-   * authorization that would make an exception valid.
-   *
-   * So a minor could submit, be stored, and then be silently absent from every
-   * designer pick list — waiting out an event they were never going to be shown
-   * for, with nothing telling them why. The anonymous intake path enforced the
-   * rule all along; the logged-in path, which is the only one anybody reaches,
-   * did not.
-   */
-
+describe("adult eligibility at event submission", () => {
   const ADULT_DOB = "1999-04-02";
 
-  /*
-   * A minor WITH guardian authorization is the case that matters. Without it,
-   * the existing `minor_guardian_consent_required` check refuses first and this
-   * gate is never reached — so a test on an unauthorized minor would pass
-   * whether or not the gate exists, and prove nothing. The applicant who
-   * previously slipped through to the silent-exclusion state is the authorized
-   * one.
-   */
+  // The launch policy applies even with guardian authorization.
   async function setMinor() {
     const sixteen = new Date();
     sixteen.setFullYear(sixteen.getFullYear() - 16);
@@ -723,16 +710,14 @@ describe("event calls are 18+ at the front door, not just at the designer's", ()
     await setAdult();
   });
 
-  test("a minor is refused, with a reason naming representation as unaffected", async () => {
+  test("the launch policy refuses a minor even with guardian consent", async () => {
     await setMinor();
 
     const response = await submitToCall(BROOKLYN_LINK_ID);
 
     expect(response.status).toBe(403);
-    expect(response.body.error).toBe("event_call_adults_only");
-    // A minor told only "you cannot apply" would reasonably conclude Pholio is
-    // closed to them. It is not — only event calls are.
-    expect(response.body.message).toMatch(/does not affect applying to agencies/i);
+    expect(response.body.error).toBe("ADULTS_ONLY_LAUNCH");
+    expect(response.body.message).toMatch(/18 and over/i);
   });
 
   test("nothing is written — the refusal is a refusal, not a quiet filter", async () => {
@@ -763,7 +748,7 @@ describe("event calls are 18+ at the front door, not just at the designer's", ()
      * what is proved here is that the adults-only gate is scoped to minors and
      * does not fire on the ordinary path.
      */
-    expect(response.body.error).not.toBe("event_call_adults_only");
+    expect(response.body.error).not.toBe("ADULTS_ONLY_LAUNCH");
     expect(response.status).not.toBe(403);
   });
 });
