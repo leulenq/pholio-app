@@ -38,7 +38,7 @@ const {
   hasAgencyConsent,
 } = require("../services/guardian-consent");
 const logActivity = require("../../agency/routes/agency-log-activity");
-const { v4: uuidv4 } = require("uuid");
+const { v4: uuidv4, validate: isUuid } = require("uuid");
 const {
   enqueueSubmission,
 } = require("../../agency/services/submission-webhook-outbox");
@@ -96,6 +96,7 @@ const {
   hasOpenCallSchema,
   ensureClaimFromSession,
   listActiveClaims,
+  LINK_STATUSES,
   resolveActiveClaim,
   consumeClaim,
 } = require("../services/open-call-claims");
@@ -126,6 +127,7 @@ const {
 const {
   eventCallDTO,
   eventDisclosureContextFromLink,
+  isClosedByDeadline,
   isEventCall,
 } = require("../../agency/services/open-call-brief");
 
@@ -187,6 +189,7 @@ const OPEN_CALL_LINK_COLUMNS = [
   "l.id",
   "l.agency_id",
   "l.status",
+  "l.brief_deadline",
   "l.call_kind",
   "l.compensation_type",
   "l.compensation_details",
@@ -270,15 +273,15 @@ async function attachCallContext(db, claims) {
   });
 }
 
-/**
- * The live claim for (profile, agency) outside a transaction, for preflight.
- *
- * Since `20260819100000` an organizer can hold more than one live claim for one
- * profile — one per edition — and this claim decides the purpose of the
- * submission being composed. The most recently refreshed one wins: a claim is
- * refreshed on arrival, so it is the call the applicant just walked in through.
- */
-async function previewClaimForAgency(db, profileId, agencyId) {
+// Several editions can be open at once. Only legacy requests that omit a
+// selection may infer the call from the latest arrival.
+async function previewClaimForAgency(db, profileId, agencyId, selectedLinkId) {
+  if (selectedLinkId) {
+    return resolveActiveClaim(db, profileId, agencyId, {
+      callPurpose: CALL_PURPOSES.EVENT_CASTING,
+      linkId: selectedLinkId,
+    });
+  }
   try {
     return (
       (await db("agency_open_call_claims")
@@ -289,6 +292,25 @@ async function previewClaimForAgency(db, profileId, agencyId) {
   } catch {
     return null;
   }
+}
+
+function sendClaimConflict(res) {
+  return res.status(409).json({
+    success: false,
+    error: "open_call_claim_conflict",
+    message: "This invitation is no longer available. Check your submissions or reopen the call.",
+  });
+}
+
+// Match the two application uniqueness constraints for prompts, drafts and
+// sends. Representation is per organization, event casting is per edition.
+function applicationTarget(profileId, agencyId, eventColumnsReady, eventLinkId) {
+  const target = { profile_id: profileId, agency_id: agencyId };
+  if (eventColumnsReady) {
+    target.call_purpose = eventLinkId ? CALL_PURPOSES.EVENT_CASTING : DEFAULT_CALL_PURPOSE;
+    if (eventLinkId) target.open_call_link_id = eventLinkId;
+  }
+  return target;
 }
 
 /**
@@ -759,10 +781,12 @@ router.get(
     // invited agency the talent hasn't already applied to.
     if (await hasOpenCallSchema(knex)) {
       await ensureClaimFromSession(knex, req, profile.id);
-      const claims = await listActiveClaims(knex, profile.id);
+      const eventColumnsReady = await hasApplicationEventColumns(knex);
+      const claims = await attachCallContext(knex, await listActiveClaims(knex, profile.id));
       for (const claim of claims) {
+        const eventLinkId = claim.call?.callKind === CALL_PURPOSES.EVENT_CASTING ? claim.link_id : null;
         const existing = await knex("applications")
-          .where({ profile_id: profile.id, agency_id: claim.agency_id })
+          .where(applicationTarget(profile.id, claim.agency_id, eventColumnsReady, eventLinkId))
           .whereNot("status", "withdrawn")
           .first("id");
         if (!existing) {
@@ -771,6 +795,7 @@ router.get(
             data: {
               hasRedirectSignal: true,
               source: "open_call",
+              ...(eventLinkId ? { openCallLinkId: eventLinkId } : {}),
               targetAgency: {
                 id: claim.agency_id,
                 name: claim.agency_name,
@@ -830,21 +855,20 @@ router.get(
   }),
 );
 
-/**
- * POST /api/talent/applications
- * Create a new application (direct apply)
- */
-router.post(
-  "/",
-  requireRole("TALENT"),
-  asyncHandler(async (req, res) => {
+// Route registration alone chooses the operation. Preview shares the exact
+// eligibility, normalization and consent calculation, then exits before writes.
+router.post("/event-preview", requireRole("TALENT"), applicationHandler({ previewOnly: true }));
+router.post("/", requireRole("TALENT"), applicationHandler({ previewOnly: false }));
+
+function applicationHandler({ previewOnly }) {
+  return asyncHandler(async (req, res) => {
     const {
       agencyId,
       note,
       submissionPackage,
       draftVersion,
       draftGeneration,
-    } = req.body;
+    } = req.body || {};
     if (!agencyId) {
       return res.status(400).json({
         success: false,
@@ -936,84 +960,130 @@ router.post(
       });
     }
 
-    const idempotencyKey = String(
-      req.get("Idempotency-Key") || req.body?.idempotencyKey || "",
-    ).trim();
-    if (!/^[a-zA-Z0-9:_-]{8,128}$/.test(idempotencyKey)) {
-      return res.status(400).json({
-        success: false,
-        error: "invalid_idempotency_key",
-        message:
-          "A valid Idempotency-Key header or idempotencyKey value is required.",
-      });
-    }
-    const expectedDraftVersion = parseNonNegativeInteger(draftVersion);
-    const expectedDraftGeneration = parseNonNegativeInteger(draftGeneration);
-    if (expectedDraftVersion === null || expectedDraftGeneration === null) {
-      return res.status(428).json({
-        success: false,
-        error: "draft_precondition_required",
-        message: "draftVersion and draftGeneration are required.",
-      });
-    }
-    const requestHash = submissionRequestHash(req.body);
-    const priorRequest = await knex("application_submission_requests")
-      .where({ profile_id: profile.id, idempotency_key: idempotencyKey })
-      .first();
-    if (priorRequest) {
-      if (priorRequest.request_hash !== requestHash) {
+    const selectedLinkId = submissionPackage?.openCallLinkId;
+    let idempotencyKey, expectedDraftVersion, expectedDraftGeneration, requestHash;
+    if (previewOnly) {
+      const ids = submissionPackage?.imageIds;
+      const { mediaSetId, compCardPresetId, availability, walkVideoUrl } = submissionPackage || {};
+      if (
+        !isUuid(agencyId) || !isUuid(selectedLinkId) ||
+        !Array.isArray(ids) || !ids.length || !ids.every(isUuid) ||
+        new Set(ids).size !== ids.length ||
+        (mediaSetId != null && mediaSetId !== "current" && !isUuid(mediaSetId)) ||
+        (compCardPresetId != null && !isUuid(compCardPresetId)) ||
+        (note != null && typeof note !== "string")
+      ) {
+        return res.status(400).json({
+          success: false,
+          error: "invalid_event_selection",
+          message: "Select an event and the images to include before reviewing.",
+        });
+      }
+      // Submission drops unusable optional intake. Review refuses it instead,
+      // so the reviewed package never silently omits what was entered.
+      const intakeErrors = [];
+      if (availability != null && !normalizeAvailabilityRange(availability)) {
+        intakeErrors.push({
+          code: "availability_invalid",
+          key: "availability",
+          message: "Availability needs a start date and an end date on or after the start.",
+        });
+      }
+      if (walkVideoUrl != null && walkVideoUrl !== "" && !normalizeWalkVideoUrl(walkVideoUrl)) {
+        intakeErrors.push({
+          code: "walk_video_url_invalid",
+          key: "walk_video",
+          message: "The walk video link must be a web address of 500 characters or fewer.",
+        });
+      }
+      if (intakeErrors.length) {
+        return res.status(400).json({
+          success: false,
+          error: "submission_package_incomplete",
+          message: intakeErrors[0].message,
+          errors: intakeErrors,
+        });
+      }
+    } else {
+      idempotencyKey = String(
+        req.get("Idempotency-Key") || req.body?.idempotencyKey || "",
+      ).trim();
+      if (!/^[a-zA-Z0-9:_-]{8,128}$/.test(idempotencyKey)) {
+        return res.status(400).json({
+          success: false,
+          error: "invalid_idempotency_key",
+          message:
+            "A valid Idempotency-Key header or idempotencyKey value is required.",
+        });
+      }
+      expectedDraftVersion = parseNonNegativeInteger(draftVersion);
+      expectedDraftGeneration = parseNonNegativeInteger(draftGeneration);
+      if (expectedDraftVersion === null || expectedDraftGeneration === null) {
+        return res.status(428).json({
+          success: false,
+          error: "draft_precondition_required",
+          message: "draftVersion and draftGeneration are required.",
+        });
+      }
+      requestHash = submissionRequestHash(req.body);
+      const priorRequest = await knex("application_submission_requests")
+        .where({ profile_id: profile.id, idempotency_key: idempotencyKey })
+        .first();
+      if (priorRequest) {
+        if (priorRequest.request_hash !== requestHash) {
+          return res.status(409).json({
+            success: false,
+            error: "idempotency_conflict",
+            message: "This idempotency key was already used for another submission.",
+          });
+        }
+        if (priorRequest.status === "completed" && priorRequest.application_id) {
+          return res.json({
+            success: true,
+            id: priorRequest.application_id,
+            idempotent: true,
+          });
+        }
         return res.status(409).json({
           success: false,
-          error: "idempotency_conflict",
-          message: "This idempotency key was already used for another submission.",
+          error: "submission_in_progress",
+          message: "This application submission is already being processed.",
         });
       }
-      if (priorRequest.status === "completed" && priorRequest.application_id) {
-        return res.json({
-          success: true,
-          id: priorRequest.application_id,
-          idempotent: true,
+
+      if (submissionPackage?.consentConfirmed !== true) {
+        return res.status(400).json({
+          success: false,
+          error: "submission_consent_required",
+          message: "Confirm the application package before submitting.",
         });
       }
-      return res.status(409).json({
-        success: false,
-        error: "submission_in_progress",
-        message: "This application submission is already being processed.",
-      });
-    }
+      if (
+        !minorSubmission &&
+        submissionPackage?.accuracyConfirmed !== true
+      ) {
+        return res.status(400).json({
+          success: false,
+          error: "submission_accuracy_attestation_required",
+          message:
+            "Confirm that your statistics are current and your agency digitals are unretouched.",
+        });
+      }
+      if (
+        !minorSubmission &&
+        submissionPackage?.adultAuthorityConfirmed !== true
+      ) {
+        return res.status(400).json({
+          success: false,
+          error: "submission_adult_authority_required",
+          message:
+            "Confirm that you are 18 or older and authorised to submit your own work.",
+        });
+      }
 
-    if (submissionPackage?.consentConfirmed !== true) {
-      return res.status(400).json({
-        success: false,
-        error: "submission_consent_required",
-        message: "Confirm the application package before submitting.",
-      });
+      await expireInactiveDrafts(knex);
+      await scrubUnrecoverableDrafts(knex);
     }
-    if (
-      !minorSubmission &&
-      submissionPackage?.accuracyConfirmed !== true
-    ) {
-      return res.status(400).json({
-        success: false,
-        error: "submission_accuracy_attestation_required",
-        message:
-          "Confirm that your statistics are current and your agency digitals are unretouched.",
-      });
-    }
-    if (
-      !minorSubmission &&
-      submissionPackage?.adultAuthorityConfirmed !== true
-    ) {
-      return res.status(400).json({
-        success: false,
-        error: "submission_adult_authority_required",
-        message:
-          "Confirm that you are 18 or older and authorised to submit your own work.",
-      });
-    }
-
-    await expireInactiveDrafts(knex);
-    await scrubUnrecoverableDrafts(knex);
 
     if (await isAgencyBlockedForTalent(knex, req.session.userId, agencyId)) {
       return res.status(403).json({
@@ -1028,20 +1098,33 @@ router.post(
     // whether this is an event cast — so it has to exist by the time the
     // purpose is resolved, not merely by the time the quota is checked.
     const openCallReady = await hasOpenCallSchema(knex);
-    if (openCallReady) {
+    if (openCallReady && !previewOnly) {
       await ensureClaimFromSession(knex, req, profile.id);
     }
 
     // 1. Resolve the call this submission came through. The claim minted on
     //    arrival carries the link; the link decides the purpose. A client
     //    cannot declare its own submission an event cast.
+    if (selectedLinkId != null && !isUuid(selectedLinkId)) {
+      return res.status(400).json({
+        success: false,
+        error: "invalid_open_call_link_id",
+        message: "Select a valid event call.",
+      });
+    }
     const eventColumnsReady = await hasApplicationEventColumns(knex);
-    const previewClaim = eventColumnsReady
-      ? await previewClaimForAgency(knex, profile.id, agencyId)
+    const previewClaim = eventColumnsReady && openCallReady
+      ? await previewClaimForAgency(knex, profile.id, agencyId, selectedLinkId)
       : null;
     const eventCall = eventColumnsReady
       ? eventCallContext(await loadOpenCallLink(knex, previewClaim?.link_id))
       : null;
+    if (selectedLinkId && !eventCall) return sendClaimConflict(res);
+    if (eventCall && (
+      eventCall.link.agency_id !== agencyId ||
+      eventCall.link.status !== LINK_STATUSES.ACTIVE ||
+      isClosedByDeadline(eventCall.link)
+    )) return sendClaimConflict(res);
     const callPurpose = eventCall
       ? CALL_PURPOSES.EVENT_CASTING
       : DEFAULT_CALL_PURPOSE;
@@ -1082,21 +1165,8 @@ router.post(
     //    live representation application per agency, but one event application
     //    per *call*, so a model who walked the Brooklyn edition can still apply
     //    to Queens under the same organizer.
-    let existingQuery = knex("applications").where({ profile_id: profile.id });
-    if (eventCall) {
-      existingQuery = existingQuery.where({
-        open_call_link_id: eventCall.linkId,
-        call_purpose: CALL_PURPOSES.EVENT_CASTING,
-      });
-    } else {
-      existingQuery = existingQuery.where({ agency_id: agencyId });
-      if (eventColumnsReady) {
-        existingQuery = existingQuery.where({
-          call_purpose: DEFAULT_CALL_PURPOSE,
-        });
-      }
-    }
-    const existing = await existingQuery.first();
+    const target = applicationTarget(profile.id, agencyId, eventColumnsReady, eventCall?.linkId);
+    const existing = await knex("applications").where(target).first();
     if (existing && existing.status !== "withdrawn") {
       return res.status(409).json({
         success: false,
@@ -1129,12 +1199,14 @@ router.post(
       eventSubmission: eventFields,
     });
     if (!packageValidation.ok) {
-      await recordIntakeBlocked(
-        eventCall,
-        profile.id,
-        packageValidation.errors[0]?.code,
-        packageValidation.errors.length,
-      );
+      if (!previewOnly) {
+        await recordIntakeBlocked(
+          eventCall,
+          profile.id,
+          packageValidation.errors[0]?.code,
+          packageValidation.errors.length,
+        );
+      }
       return res.status(400).json({
         success: false,
         error: "submission_package_incomplete",
@@ -1158,8 +1230,8 @@ router.post(
     // The discovery limit applies to every account identically — it is an
     // anti-spam ceiling, not a commercial lever, so there is nothing to
     // upgrade to and the response never says otherwise.
-    const preflightQuota = await loadApplicationQuota(knex, profile);
-    if (preflightQuota.remaining === 0) {
+    const preflightQuota = previewOnly ? null : await loadApplicationQuota(knex, profile);
+    if (preflightQuota?.remaining === 0) {
       const preflightClaim = openCallReady
         ? await knex("agency_open_call_claims")
             .where({
@@ -1259,10 +1331,24 @@ router.post(
       );
     }
     const packageImageIdSet = new Set(packageImages.map((image) => image.id));
+    if (previewOnly && submittedImageIds.some((id) => !packageImageIdSet.has(id))) {
+      return res.status(409).json({
+        success: false,
+        error: "submission_references_changed",
+        message: "Some selected images are unavailable. Review the selection again.",
+      });
+    }
     for (const [slot, imageId] of Object.entries(
       normalizedSubmissionReferences.digitalSlotPicks,
     )) {
       if (!packageImageIdSet.has(imageId)) {
+        if (previewOnly) {
+          return res.status(409).json({
+            success: false,
+            error: "submission_references_changed",
+            message: "A chosen digital is missing from the selected images. Review the selection again.",
+          });
+        }
         delete normalizedSubmissionReferences.digitalSlotPicks[slot];
       }
     }
@@ -1286,12 +1372,14 @@ router.post(
       },
     );
     if (!canonicalPackageValidation.ok) {
-      await recordIntakeBlocked(
-        eventCall,
-        profile.id,
-        canonicalPackageValidation.errors[0]?.code,
-        canonicalPackageValidation.errors.length,
-      );
+      if (!previewOnly) {
+        await recordIntakeBlocked(
+          eventCall,
+          profile.id,
+          canonicalPackageValidation.errors[0]?.code,
+          canonicalPackageValidation.errors.length,
+        );
+      }
       return res.status(400).json({
         success: false,
         error: "submission_package_incomplete",
@@ -1318,13 +1406,9 @@ router.post(
       );
     }
 
-    // 3. Create (or revive a withdrawn) application, snapshot the exact
-    // submission, write its first message, and retire the draft atomically.
-    let applicationId;
     const applicationNote = minorSubmission
       ? ""
       : normalizeSubmissionNote(normalizedSubmissionReferences.note);
-    const noteFlagReady = await hasSubmissionNoteFlag(knex);
     const packageFingerprint = buildSubmissionPackageFingerprint({
       agencyId,
       boards: normalizedSubmissionReferences.boards,
@@ -1344,6 +1428,7 @@ router.post(
       walkVideoUrl: normalizedSubmissionReferences.walkVideoUrl,
     });
     if (
+      !previewOnly &&
       !minorSubmission &&
       !fingerprintsMatch(
         submissionPackage?.consentPackageFingerprint,
@@ -1381,6 +1466,50 @@ router.post(
       purpose: callPurpose,
       eventContext: eventCall?.disclosureContext || null,
     });
+    const invitationDisclosure = buildOpenCallDisclosure(agency.name, {
+      purpose: callPurpose,
+      eventName: eventCall?.disclosureContext?.eventName || null,
+    });
+    if (previewOnly) {
+      // Attestations describe a completed send. No consent has been given yet.
+      const { attestations, ...disclosure } = disclosureSnapshot;
+      return res.json({
+        success: true,
+        data: {
+          agencyId,
+          openCallLinkId: eventCall.linkId,
+          call: eventCall.call,
+          imageIds: packageImages.map((image) => image.id),
+          submissionPackage: {
+            schemaVersion: DRAFT_SCHEMA_VERSION,
+            openCallLinkId: eventCall.linkId,
+            eventTermsRevision: eventCall.call.consentRevision,
+            imageIds: packageImages.map((image) => image.id),
+            boards: normalizedSubmissionReferences.boards,
+            mediaSetId: normalizedSubmissionReferences.mediaSetId,
+            digitalSlotPicks: normalizedSubmissionReferences.digitalSlotPicks,
+            compCardPresetId: normalizedSubmissionReferences.compCardPreset?.id || null,
+            specRegistryRevisionId: normalizedSubmissionReferences.specRegistryRevisionId,
+            availability: normalizedSubmissionReferences.availability,
+            walkVideoUrl: normalizedSubmissionReferences.walkVideoUrl,
+            measurementsConfirmed: normalizedSubmissionReferences.measurementsConfirmed,
+          },
+          note: applicationNote,
+          consentPackageFingerprint: packageFingerprint,
+          disclosure: { ...disclosure, openCall: invitationDisclosure },
+          confirmations: [
+            { field: "accuracyConfirmed", statement: disclosure.acknowledgements[0] },
+            { field: "adultAuthorityConfirmed", statement: disclosure.acknowledgements[1] },
+            { field: "consentConfirmed", statement: disclosure.consentStatement },
+          ],
+        },
+      });
+    }
+
+    // 3. Snapshot the application, write its opening note and retire the draft
+    // atomically. The server rechecks claims and terms under lock.
+    let applicationId;
+    const noteFlagReady = await hasSubmissionNoteFlag(knex);
     const clientMeta = requestClientMeta(req);
     const hasSubmissionPackagesTable = await knex.schema.hasTable(
       "talent_submission_packages",
@@ -1398,7 +1527,12 @@ router.post(
           const currentCall = await callQuery.first();
           if (
             !currentCall ||
-            currentCall.status !== eventCall.link.status ||
+            currentCall.status !== LINK_STATUSES.ACTIVE ||
+            isClosedByDeadline(currentCall)
+          ) {
+            throw Object.assign(new Error("Event call closed"), { code: "OPEN_CALL_CLAIM_CONFLICT" });
+          }
+          if (
             eventCallDTO(currentCall).consentRevision !==
               eventCall.call.consentRevision
           ) {
@@ -1438,16 +1572,9 @@ router.post(
             linkId: eventCall?.linkId || null,
           });
         }
-        // The claim was re-attributed to a different link between preflight and
-        // now (the talent re-arrived through another of the organizer's calls).
-        // The consent the applicant gave names one event; it cannot be spent on
-        // another, so this fails like any other package change.
-        if (
-          eventCall &&
-          openCallClaim &&
-          openCallClaim.link_id !== eventCall.linkId
-        ) {
-          const error = new Error("Open call link changed during submission");
+        // A lost event invitation must never spend discovery quota.
+        if (eventCall && openCallClaim?.id !== previewClaim.id) {
+          const error = new Error("Open call invitation changed during submission");
           error.code = "OPEN_CALL_CLAIM_CONFLICT";
           throw error;
         }
@@ -1503,8 +1630,11 @@ router.post(
         const currentDraftGeneration = isActiveDraft
           ? Number(draft.generation || 1)
           : 0;
+        // Drafts are agency-keyed. Never retire a sibling event's draft.
+        const draftPayload = draft && parseDraftPayload(draft.payload);
         if (
           (draft && !isActiveDraft) ||
+          (draft && selectedLinkId && draftPayload.openCallLinkId !== eventCall.linkId) ||
           currentDraftVersion !== expectedDraftVersion ||
           currentDraftGeneration !== expectedDraftGeneration
         ) {
@@ -1512,16 +1642,12 @@ router.post(
           error.code = "DRAFT_CONFLICT";
           throw error;
         }
-        if (
-          draft &&
-          parseDraftPayload(draft.payload).consent !== true
-        ) {
+        if (draft && draftPayload.consent !== true) {
           const error = new Error("Draft consent required");
           error.code = "DRAFT_CONSENT_REQUIRED";
           throw error;
         }
         if (draft && !minorSubmission) {
-          const draftPayload = parseDraftPayload(draft.payload);
           if (
             draftPayload.accuracyConfirmed !== true ||
             draftPayload.adultAuthorityConfirmed !== true
@@ -1626,10 +1752,7 @@ router.post(
           // Spend the claim atomically with the submission it exempts, and
           // make the consent record state what the UI stated.
           await consumeClaim(trx, openCallClaim.id, applicationId);
-          disclosureSnapshot.openCall = buildOpenCallDisclosure(agency.name, {
-            purpose: callPurpose,
-            eventName: eventCall?.disclosureContext?.eventName || null,
-          });
+          disclosureSnapshot.openCall = invitationDisclosure;
         }
 
         await trx("application_submission_requests")
@@ -1931,12 +2054,7 @@ router.post(
         });
       }
       if (error.code === "OPEN_CALL_CLAIM_CONFLICT") {
-        return res.status(409).json({
-          success: false,
-          error: "open_call_claim_conflict",
-          message:
-            "Your open call invitation was already used. Review your submissions and try again.",
-        });
+        return sendClaimConflict(res);
       }
       if (error.code === "APPLICATION_ALREADY_SUBMITTED") {
         return res.status(409).json({
@@ -1964,7 +2082,7 @@ router.post(
           });
         }
         const racedApplication = await knex("applications")
-          .where({ profile_id: profile.id, agency_id: agencyId })
+          .where(target)
           .whereNot("status", "withdrawn")
           .first("id");
         if (racedApplication) {
@@ -2032,8 +2150,8 @@ router.post(
     // freeze an unawaited Lambda promise and lose the submission hand-off.
 
     res.json({ success: true, id: applicationId });
-  }),
-);
+  });
+}
 
 /* ── Application drafts ──────────────────────────────────────────────────────
    An in-progress submission, one per (talent, agency). Kept off the
@@ -2355,8 +2473,14 @@ router.put(
         message: "You have blocked this agency.",
       });
     }
+    const eventColumnsReady = await hasApplicationEventColumns(knex);
+    const draftLinkId = req.body?.payload?.openCallLinkId;
+    const link = eventColumnsReady && isUuid(draftLinkId)
+      ? await loadOpenCallLink(knex, draftLinkId)
+      : null;
+    const eventLinkId = link?.agency_id === agencyId && isEventCall(link) ? link.id : null;
     const submittedApplication = await knex("applications")
-      .where({ profile_id: profile.id, agency_id: agencyId })
+      .where(applicationTarget(profile.id, agencyId, eventColumnsReady, eventLinkId))
       .whereNot("status", "withdrawn")
       .first("id");
     if (submittedApplication) {

@@ -527,6 +527,7 @@ const {
   isEventCall,
 } = require("../../domains/agency/services/open-call-brief");
 const {
+  CALL_PURPOSES,
   FUNNEL_EVENT_TYPES,
 } = require("../../shared/constants/event-casting");
 const {
@@ -719,11 +720,17 @@ router.post("/open-call/:code/arrival", async (req, res) => {
         agencyId: link.agency_id,
         profileId: profile.id,
       });
+      const claimed = claim?.status === CLAIM_STATUSES.ACTIVE;
       return res.json({
         success: true,
         data: {
           valid: true,
-          claimed: Boolean(claim && claim.status === CLAIM_STATUSES.ACTIVE),
+          claimed,
+          // Match this arrival to /applications/quota even when two events
+          // have the same organizer. This ID does not confer eligibility.
+          ...(claimed && claim.call_purpose === CALL_PURPOSES.EVENT_CASTING
+            ? { openCallLinkId: claim.link_id }
+            : {}),
           claimExpiresAt: claim?.expires_at || null,
           agency: openCallAgencyDTO(link),
         },

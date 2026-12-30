@@ -384,16 +384,15 @@ async function listActiveClaims(db, profileId) {
 }
 
 /**
- * Resolve the active, unexpired claim this submission may spend, inside the
- * submit transaction. Uses a row lock on PG so concurrent submissions
- * serialize.
+ * Resolve the active, unexpired claim for preflight or submission. Always
+ * repeat the lookup inside the submit transaction, with a row lock on PG.
  *
  * An event submission resolves by the link it came through: one organizer can
  * hold several live claims for one profile (Brooklyn and Queens both open), and
  * the agency-keyed lookup would hand the Queens submission whichever row came
- * back first. `linkId` is server-resolved from the claim behind the submission
- * — never client-supplied. Representation keeps the agency-keyed lookup, which
- * is still its uniqueness rule.
+ * back first. A selected link only narrows the lookup. The profile, agency,
+ * link and live claim must all match, and the caller confirms the link is an
+ * event call. Representation remains agency-keyed.
  *
  * A REPRESENTATION SUBMISSION ALSO RESOLVES BY PURPOSE, and that half is not
  * cosmetic: without it the agency-keyed lookup matches ANY live claim for
@@ -403,42 +402,44 @@ async function listActiveClaims(db, profileId) {
  * then taxed and cannot re-mint, because a consumed claim blocks its own key
  * forever — the C4 bug (design §1 C4) re-entered through the side door.
  *
- * No ORDER BY is needed once the purpose is pinned: the partial uniques from
- * `20260819100000` allow at most one ACTIVE claim per resolved key — (agency,
- * profile, representation) here, (link, profile, event) above — and the
- * pre-migration fallback below is covered by the blanket
- * `uq_open_call_claims_agency_profile` it replaced.
+ * Representation stays pinned to one ACTIVE claim per (agency, profile). An
+ * event lookup is pinned to the selected link. If a link's kind changed after
+ * minting, both an edition-keyed row and a representation-keyed row can exist
+ * for that link; the edition-keyed row is preferred so preflight and commit
+ * resolve the same claim.
  */
-async function resolveActiveClaim(trx, profileId, agencyId, options = {}) {
-  const byLink =
-    options.callPurpose === CALL_PURPOSES.EVENT_CASTING && options.linkId;
-  // Absent means representation: that is `DEFAULT_CALL_PURPOSE`, and it is what
-  // every non-event submit path passes.
-  const isRepresentation =
-    options.callPurpose !== CALL_PURPOSES.EVENT_CASTING;
+async function resolveActiveClaim(db, profileId, agencyId, options = {}) {
+  const byLink = options.callPurpose === CALL_PURPOSES.EVENT_CASTING;
+  if (byLink && !options.linkId) return null;
   // Deploy-before-migrate: without the column every claim is keyed
   // (agency, profile) exactly as before, which is the pre-`20260819100000`
   // behaviour this fallback must preserve.
-  const purposeAware = isRepresentation
-    ? await hasClaimPurposeColumn(trx)
-    : false;
-  let query = trx("agency_open_call_claims")
+  const purposeAware = await hasClaimPurposeColumn(db);
+  let query = db("agency_open_call_claims")
     .where({
       profile_id: profileId,
       agency_id: agencyId,
       status: CLAIM_STATUSES.ACTIVE,
       ...(byLink ? { link_id: options.linkId } : {}),
-      ...(purposeAware
+      ...(purposeAware && !byLink
         ? { call_purpose: CALL_PURPOSES.REPRESENTATION }
         : {}),
     })
     .select("*");
-  if (trx.client.config.client === "pg") {
+  // An organizer can switch a link's kind after a claim was minted. The link
+  // decides the purpose, so a claim on that same link stays usable. Prefer the
+  // edition-keyed row when both exist, keeping preflight and commit aligned.
+  if (byLink && purposeAware) {
+    query = query.orderByRaw("CASE WHEN call_purpose = ? THEN 0 ELSE 1 END", [
+      CALL_PURPOSES.EVENT_CASTING,
+    ]);
+  }
+  if (db.isTransaction && db.client.config.client === "pg") {
     query = query.forUpdate();
   }
   const claim = await query.first();
   if (!claim) return null;
-  if (claim.expires_at && Date.parse(claim.expires_at) < Date.now()) {
+  if (!(Date.parse(claim.expires_at) > Date.now())) {
     return null;
   }
   return claim;

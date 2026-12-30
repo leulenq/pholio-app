@@ -4,6 +4,7 @@ const knex = require("../../../shared/db/knex");
 const { requireRole } = require("../../auth/middleware/require-auth");
 const { asyncHandler } = require("../../../shared/middleware/error-handler");
 const apiResponse = require("../../../shared/lib/api-response");
+const { latestMessageId } = require("../../messaging/services/application-threads");
 
 /**
  * Unified talent messaging surface.
@@ -45,25 +46,17 @@ router.get(
       return apiResponse.success(res, { threads: [], unreadCount: 0 });
     }
 
-    // Latest message timestamp per application.
-    const latest = knex("messages")
-      .select("application_id")
-      .max("created_at as max_created_at")
-      .groupBy("application_id")
-      .as("latest");
-
+    const hasCallLink = await knex.schema.hasColumn("applications", "open_call_link_id");
     const rows = await knex("messages as m")
       .join("applications as a", "m.application_id", "a.id")
       .leftJoin("agencies as ag", "a.agency_id", "ag.id")
-      .join(latest, function joinLatest() {
-        this.on("m.application_id", "=", "latest.application_id");
-        this.andOn("m.created_at", "=", "latest.max_created_at");
-      })
+      .where("m.id", latestMessageId(knex, "a.id"))
       .where("a.profile_id", profileId)
       .whereNot("a.status", "withdrawn")
       .select(
         "a.id as id",
         "a.agency_id as agencyId",
+        ...(hasCallLink ? ["a.open_call_link_id as openCallLinkId"] : []),
         "a.status as status",
         "ag.name as agencyName",
         "ag.logo_path as agencyLogo",
@@ -71,7 +64,8 @@ router.get(
         "m.sender_type as lastSenderType",
         "m.created_at as timestamp",
       )
-      .orderBy("m.created_at", "desc");
+      .orderBy("m.created_at", "desc")
+      .orderBy("m.id", "desc");
 
     const unreadRows = await talentUnreadFilter(
       knex("messages as m").join("applications as a", "m.application_id", "a.id"),
@@ -90,6 +84,7 @@ router.get(
       const unreadCount = unreadMap[t.id] || 0;
       return {
         id: t.id,
+        ...(t.openCallLinkId ? { openCallLinkId: t.openCallLinkId } : {}),
         agencyId: t.agencyId,
         agencyName: t.agencyName || "Agency",
         agencyLogo: t.agencyLogo || null,

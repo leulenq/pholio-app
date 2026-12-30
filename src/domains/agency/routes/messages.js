@@ -9,6 +9,7 @@ const {
   validateHttpsAttachmentUrl,
 } = require("../../../shared/lib/blocked-agencies");
 const { sendNewMessageEmail } = require("../../../shared/lib/email");
+const { latestMessageId } = require("../../messaging/services/application-threads");
 const {
   issueReplyTokenForApplication,
 } = require("../../messaging/services/message-reply-tokens");
@@ -37,13 +38,6 @@ router.get(
     try {
       const agencyId = req.session.userId;
 
-      // Subquery to get the latest message for each application
-      const latestMessageSubquery = knex("messages")
-        .select("application_id")
-        .max("created_at as max_created_at")
-        .groupBy("application_id")
-        .as("latest_msgs");
-
       // Get threads with latest message info
       /* DELIBERATELY PROFILE-ONLY (design §4 containment; open-call applicant
          flow lane W3-D). A message thread is a conversation with a signed-in
@@ -61,10 +55,7 @@ router.get(
         .whereNotNull("a.profile_id")
         .leftJoin("board_applications as ba", "ba.application_id", "a.id")
         .leftJoin("boards as b", "ba.board_id", "b.id")
-        .join(latestMessageSubquery, function () {
-          this.on("m.application_id", "=", "latest_msgs.application_id");
-          this.andOn("m.created_at", "=", "latest_msgs.max_created_at");
-        })
+        .where("m.id", latestMessageId(knex, "a.id"))
         .where("a.agency_id", agencyId)
         .whereNot("a.status", "withdrawn")
         .select([
@@ -75,7 +66,8 @@ router.get(
           "m.created_at as timestamp",
           "p.id as profile_id",
         ])
-        .orderBy("m.created_at", "desc"), {
+        .orderBy("m.created_at", "desc")
+        .orderBy("m.id", "desc"), {
           alias: "a",
           allowMinor: req.allowMinorSubmissions,
         });
@@ -357,7 +349,7 @@ router.post(
       })();
 
       const newMessage = await knex("messages")
-        .where({ id: messageId })
+        .where("messages.id", messageId)
         .leftJoin("users", "messages.sender_id", "users.id")
         .select(
           "messages.*",
