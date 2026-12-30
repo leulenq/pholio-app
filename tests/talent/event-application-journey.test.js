@@ -377,3 +377,35 @@ test("losing the claim between review and the transaction never spends discovery
     hook.mockRestore();
   }
 });
+
+test("native applicant opens a call, reviews, submits and replies without a web cookie", async () => {
+  const { issue } = require("../../src/domains/auth/services/native-session");
+  const uid = id();
+  await db("users").where({ id: person }).update({ firebase_uid: uid });
+  const { accessToken } = await issue({ id: person, firebase_uid: uid });
+  const phone = req => req.set("Authorization", "Bearer " + accessToken).expect(res => {
+    expect(res.headers["set-cookie"]).toBeUndefined();
+  });
+  const call = await createCall("Native application");
+  const url = "/api/public/open-call/" + call.code;
+  const brief = await phone(request(app).get(url)).expect(200);
+  expect(brief.body.data.authenticated).toBe(true);
+  const arrival = await phone(request(app).post(url + "/arrival")).expect(200);
+  expect(arrival.body.data.openCallLinkId).toBe(call.id);
+  const base = "/api/talent/applications";
+  const review = (await phone(request(app).post(previewUrl).send({
+    agencyId: organization,
+    submissionPackage: { schemaVersion: DRAFT_SCHEMA_VERSION, openCallLinkId: call.id, imageIds },
+  })).expect(200)).body.data;
+  const sent = await phone(request(app).post(base).send({
+    agencyId: organization, draftVersion: 0, draftGeneration: 0, idempotencyKey: id(),
+    submissionPackage: {
+      ...review.submissionPackage, consentPackageFingerprint: review.consentPackageFingerprint,
+      consentConfirmed: true, accuracyConfirmed: true, adultAuthorityConfirmed: true,
+    },
+  })).expect(200);
+  const messages = base + "/" + sent.body.id + "/messages";
+  await phone(request(app).post(messages).send({ message: "Thanks" })).expect(200);
+  const thread = await phone(request(app).get(messages)).expect(200);
+  expect(thread.body.data).toMatchObject([{ message: "Thanks" }]);
+});

@@ -34,6 +34,7 @@ const {
 const ejs = require("ejs");
 const ejsLayouts = require("express-ejs-layouts");
 
+const native = require("./domains/auth/routes/native");
 const authRoutes = require("./domains/auth/routes/auth");
 const instagramAuthRoutes = require("./domains/auth/routes/instagram-auth");
 // Casting-call onboarding API (source of truth for server routes under /onboarding/* and /casting/*).
@@ -509,6 +510,7 @@ const SESSION_RETRY_DELAYS_MS = [250, 750];
 
 // Wrap session middleware with error handling for connection failures
 app.use(async (req, res, next) => {
+  if (native.usesNativeTransport(req)) return native.prepare(req, res, next);
   let lastErr = null;
   for (let attempt = 0; attempt <= SESSION_RETRY_DELAYS_MS.length; attempt++) {
     try {
@@ -581,7 +583,7 @@ if (
   isDevelopmentRuntime() &&
   process.env.AUTH_PASSTHROUGH_ENABLED === "1"
 ) {
-  app.use(devAutoAuth);
+  app.use((req, res, next) => native.usesNativeTransport(req) ? next() : devAutoAuth(req, res, next));
 }
 
 /* Liveness and readiness, unauthenticated on purpose — an uptime check that
@@ -608,7 +610,7 @@ app.get("/health", async (_req, res) => {
   });
 });
 
-app.use(attachLocals);
+app.use((req, res, next) => native.usesNativeTransport(req) ? next() : attachLocals(req, res, next));
 
 // Rate limiters: always enabled. Serverless uses higher per-instance limits because
 // the in-memory store is shared across users on the same Lambda instance.
@@ -765,15 +767,14 @@ app.use(["/api/talent", "/api/agency", "/api/internal", "/api/account"], (req, r
   next();
 });
 
+app.use("/api/auth/native", authLimiter, native.router);
+
 // Cookie-authenticated dashboard writes and token-authenticated reply writes
 // must come from the Pholio app. The required custom header forces a CORS
 // preflight for cross-site JavaScript; Origin/Referer validation also blocks
 // forged form submissions that can carry the shared session cookie.
-app.use(
-  sameOriginMutationGuard({
-    enabled: config.csrfProtectionEnabled,
-  }),
-);
+const webMutationGuard = sameOriginMutationGuard({ enabled: config.csrfProtectionEnabled });
+app.use((req, res, next) => native.isVerified(req) ? next() : webMutationGuard(req, res, next));
 
 // Migration endpoint (protected by secret token)
 // Call this once after deployment to set up database tables
