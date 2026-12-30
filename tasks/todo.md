@@ -14,7 +14,7 @@ The approved defaults are implemented on the server. Existing accounts stay empt
 
 Through the isolated npm runner, 307 of 309 tests passed across 17 targeted suites, including all 54 professions tests. The two failures are outside this change: an expired 2026-09 date fixture in `pick-share-token` and an external comp-card erasure case in `account-deletion`.
 
-Limits: saves require completed onboarding. Legacy profile completeness still applies modeling checks to everyone. SQLite serializes transactions, so PostgreSQL race behavior rests on the conditional update and was not run. The migration must run before saves work. The professions implementation is in local commit `2c445a7`. A separate integration run passed all 112 tests in seven suites covering accounts, native sessions, applications, origin checks and export.
+Limits: saves require completed onboarding. Legacy profile completeness still applies modeling checks to everyone. SQLite serializes transactions, so PostgreSQL race behavior rests on the conditional update and was not run. The migration must run before saves work. The professions implementation is in local commit `2c445a7`. Both account handlers now forward rejected database operations to Express error middleware. The final isolated run passed all 114 tests in eight suites covering accounts, error handling, native sessions, applications, origin checks and export.
 
 # Native applicant sign-in · 2026-12-30
 

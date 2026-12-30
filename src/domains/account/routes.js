@@ -1,6 +1,7 @@
 "use strict";
 
 const router = require("express").Router();
+const asyncHandler = require("express-async-handler");
 const db = require("../../shared/db/knex");
 const config = require("../../config");
 const {
@@ -43,11 +44,11 @@ router.get(
   requireTalentLegalAcceptance(),
   requireAgencyOnboardingComplete(),
   requireAgencyLegalAcceptance(),
-  async (req, res) => {
+  asyncHandler(async (req, res) => {
     const data = await readAccountContext(db, req.session);
     if (!data) return res.status(403).json({ success: false, error: "ACCOUNT_CONTEXT_UNAVAILABLE" });
     return res.json({ success: true, data });
-  },
+  }),
 );
 
 router.put(
@@ -58,7 +59,7 @@ router.put(
   requirePersonalSession,
   requireTalentDashboardEligibility(),
   requireTalentLegalAcceptance(),
-  async (req, res) => {
+  asyncHandler(async (req, res) => {
     if (!req.is("application/json") || Object.keys(req.query || {}).length) {
       return fail(res, 400, "INVALID_PROFESSIONS_REQUEST");
     }
@@ -70,7 +71,7 @@ router.put(
     if (result.status === "conflict") return fail(res, 409, "PROFESSIONS_REVISION_CONFLICT", { data: result.data });
     if (result.status === "forbidden") return fail(res, 403, "ACCOUNT_CONTEXT_UNAVAILABLE");
     return fail(res, 503, "PROFESSIONS_UNAVAILABLE");
-  },
+  }),
 );
 
 module.exports = router;
