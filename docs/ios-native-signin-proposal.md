@@ -1,6 +1,6 @@
 # Native iPhone sign-in · proposal for review
 
-This is a proposal only. No native auth route has been added. The event application contract still assumes the current Express session cookie.
+Historical proposal. The [implemented applicant contract](ios-native-signin-api.md) supersedes the renewal and sign-out details below.
 
 ## What exists today
 

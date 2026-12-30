@@ -1,3 +1,18 @@
+# Native applicant sign-in · 2026-12-30
+
+- [x] Exchange a verified Firebase identity for an opaque device credential. Reuse the session registry and existing eligibility gates.
+- [x] Scope bearer requests to the applicant journey, rotate on renewal and support device and global sign-out.
+- [x] Verify with local SQLite, mocked Firebase and the existing web and event regression suites.
+- [x] Document the contract, commit locally and propose professions for review.
+
+## Review
+
+The [native applicant contract](../docs/ios-native-signin-api.md) supports an existing linked account with current eligibility. The device registry holds a verifier. Renewal swaps that verifier atomically. The native device secret stays separate from the browser cookie. No Firebase project, private account, PostgreSQL instance or real device was used.
+
+All 226 tests in 19 targeted suites passed through the isolated npm runner, including 18 native session tests and a cookie-free event application through reply. The earlier repository-wide run had 29 failing suites. This pass covered the touched paths only.
+
+The [professions proposal](../docs/ios-professions-proposal.md) is ready for review. No professions code, iOS edits, website changes, push or deployment.
+
 # iOS backend · event applications and conversations · 2026-12-29
 
 ## Plan

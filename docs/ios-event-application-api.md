@@ -2,7 +2,7 @@
 
 This is the contract for one adult applicant opening an event link, reviewing a fixed package, sending it, and continuing the conversation by application ID. Express remains the source of eligibility, consent, quota and authorization. The native client must not recompute those rules.
 
-Native sign-in is still an open contract. Until that is agreed, these routes keep the current Express session cookie. Writes to `/api/talent` also require the existing same-origin guard: `X-Pholio-Request: same-origin` and a recognized app `Origin` or `Referer`. Do not weaken that guard for iOS.
+Use the [native session API](ios-native-signin-api.md) for iPhone requests. Browser clients keep the existing Express cookie, custom header and Origin or Referer checks.
 
 All authenticated talent and account responses are `Cache-Control: private, no-store`.
 
