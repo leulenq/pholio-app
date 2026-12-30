@@ -1,3 +1,56 @@
+# iOS backend · event applications and conversations · 2026-12-29
+
+## Plan
+
+- [x] Check and recover the saved account context patch on the clean backend worktree.
+- [x] Verify account identity, active memberships, policy gates and cache behavior through the isolated npm test runner.
+- [x] Trace discovery, application, conversation and booking behavior through Express and compare it with the read-only iOS prototype and marketing integration.
+- [x] Propose the smallest compatible backend change and its test cases for owner review.
+- [x] Check the current prototype. The owner waived the review step for backend implementation.
+- [x] Restore the Express entry and align the affected fixtures with production guards and consent. All 49 tests in the three affected suites passed before the new call selection work.
+- [x] Bind a selected event to a verified claim at preflight and commit. Test through the linked conversation.
+- [x] Expose the existing validation and consent calculation for native review without recording an application or consent.
+- [x] Publish the API contract in this worktree and verify the isolated regression suites and final diff.
+
+## Review
+
+The saved patch applied cleanly to `24c1e8f7` and passed a reverse check. No existing login destination changed. The worktree has the recovered server files, tests and account plan. iOS, web UI and marketing remain untouched.
+
+### Current Express behavior
+
+| Journey | Existing contract |
+| --- | --- |
+| Identify the person | [GET /api/account/context](../src/domains/account/routes.js) returns the person, optional profile, active organizations and web compatibility path under `data`. It is private and non-cacheable. A team session identifies the human by `memberUserId` and must match the exact active membership. Setup, policy and account restrictions still apply. |
+| Find an opportunity | [GET /api/talent/agencies](../src/domains/talent/routes/agencies.js) lists representation destinations. Event organizers are excluded. [GET /api/public/open-call/:code and POST /arrival](../src/routes/api/public.js) resolve an individual brief and record a claim for a signed-in applicant. The anonymous intake and claim flow is separate. No general feed of peer-posted jobs exists here. |
+| Apply personally | [GET /api/talent/applications/quota and POST /api/talent/applications](../src/domains/talent/routes/applications.js) expose active claims and submit a fixed package. The server checks eligibility, media, consent, draft version, quota and idempotency. The POST returns a top-level `id`. `GET /api/talent/applications/:id/record` summarizes the frozen send. |
+| Open the conversation | The application ID addresses `GET` and `POST /api/talent/applications/:id/messages`. A cover note can be the first message. [GET /api/talent/messages/threads](../src/domains/talent/routes/messages.js) lists non-withdrawn applications with messages. Only opening the actual thread should mark inbound messages read. The prototype's contact ID alone cannot distinguish two calls by one organizer. |
+| Answer an offer | Only the applicant can confirm or decline an offered event slot through `/:id/confirm` or `/:id/decline-slot`. [Application status](../src/shared/constants/application-status.js), representation and client booking commitments have distinct meanings. An availability reply or chat message never confirms a booking. |
+
+One account should support multiple professions. Today's single profile discipline and legacy login roles do not yet implement this. Professions and representation grant no team access. Team actions must name the organization explicitly, record the person and recheck current membership, policy, action permission and target ownership. Never switch to another team implicitly. Credits and display rights stay separate.
+
+### Isolated baseline
+
+`npm test -- tests/account/context.test.js` passed all 10 account API checks. The remaining test expects `/app` in the [Express SPA route list](../src/app.js), absent from the filtered patch.
+
+The combined eight-suite check passed 68 of 85 tests. In addition to that route test, two open-call management tests use an agency session missing the exact member and membership. Fourteen event tests failed. The fixture omits the event terms revision bound by the server, causing consent conflicts and missing records in dependent tests. The minor assertion expects the older event error before the current adults-only launch gate. Receipt, note provenance, agency message read state, event intake and quota suites passed. All used local SQLite fixtures through the repository runner.
+
+### Implementation scope
+
+1. Restore the exact Express `/app` entry without changing redirects after login. Align the affected fixtures with the existing guards and consent revision. Keep enforcement intact.
+2. Start from an adult applicant opening an event link. Return `openCallLinkId` on a successful signed-in event arrival so the client can select the matching claim from `data.activeClaims`. The web submission payload already carries `submissionPackage.openCallLinkId`. Use it only to select a server-verified claim for this person and organizer. Today [preflight](../src/domains/talent/routes/applications.js) starts from the most recently refreshed claim for the organizer.
+3. Recheck the exact claim and terms in the submission transaction. Reject a stale selection without spending another claim or discovery quota. Preserve existing behavior for omitted IDs, fixed receipts, retry responses and web protections. Reuse the returned application ID for the conversation.
+4. Verify two calls from one organizer in reverse visit order, changed terms, lost or foreign claims, retries, a note-free send, unread state, and access isolation. Document request and response examples for the native client. No parallel submission or messaging service.
+
+Native credential exchange, renewal, revocation, sign-out and request validation remain open. Defer new team actions, profession editing, website generation and any navigation changes. No deployment or push.
+
+### Slice verification
+
+Focused isolated suites for this journey passed: 15 suites, 216 tests. That includes account context, event preview and submission, two calls from one organizer, drafts, receipts, messages, quota and same-origin protection.
+
+The full `npm test` run finished with 29 failed suites and 170 failed tests. The same representative failures also occur on clean `24c1e8f`: expired spec-registry review dates, adults-only launch assertions, date-bound fixtures, and the existing `dispatchSubmission` source check. This slice did not change those files. The contract for Claude is [docs/ios-event-application-api.md](../docs/ios-event-application-api.md).
+
+---
+
 # Photo rights gate — friction removal — 2026-09-08
 
 Audit: `docs/audits/2026-09-08-photo-rights-friction-audit.md`. Two unrelated systems share

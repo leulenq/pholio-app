@@ -1,5 +1,9 @@
 # Lessons Learned
 
+## 2026-12-29 — iOS backend work can proceed alongside the prototype
+
+- The owner explicitly waived the companion guide's pre-implementation review for this backend work. Keep changes small and tested, consult the current prototype read-only, and leave the interface to the frontend team.
+
 ## 2026-09-08 — Audit handoff must include a standalone document
 
 - For a multi-agent audit, deliver one unified document containing every finding, lower-priority observation, evidence limit and launch criterion. Supporting lane files and executable proofs are optional drill-downs, not required reading to discover issues omitted from the handoff.
