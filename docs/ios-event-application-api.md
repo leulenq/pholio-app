@@ -289,4 +289,4 @@ Another person's application returns 404 for record, messages and replies.
 
 ## Out of scope
 
-This contract does not add native credential exchange, team actions, profession editing, peer-posted calls, private sends, or a general opportunity feed. Account identity remains `GET /api/account/context`.
+This contract does not add native credential exchange, team actions, profession editing, peer-posted calls, private sends, or a general opportunity feed. Account identity remains `GET /api/account/context`. Professions have a [separate contract](ios-professions-api.md) and do not affect this journey.

@@ -69,6 +69,8 @@ const GENERIC_EXPORT_KEYS = [
   "onboarding_analytics",
   "profile_events",
   "share_tokens",
+  "person_professions",
+  "person_profession_revisions",
 ];
 
 // Drift guard: every inventory entry must be accounted for exactly once.

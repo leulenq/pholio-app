@@ -409,3 +409,28 @@ test("native applicant opens a call, reviews, submits and replies without a web 
   const thread = await phone(request(app).get(messages)).expect(200);
   expect(thread.body.data).toMatchObject([{ message: "Thanks" }]);
 });
+
+test("choosing professions leaves event intake and existing applications unchanged", async () => {
+  const choose = (professions, expectedRevision) =>
+    applicant(request(app).put("/api/account/professions").send({ professions, expectedRevision })).expect(200);
+  const sent = await submit(submission(await invitation("Before professions"))).expect(200);
+  const link = await createCall("Measured call");
+  await db("agency_open_call_links").where({ id: link.id }).update({ requires_measurements: true });
+  await mintClaim(db, { agencyId: organization, profileId: profile, linkId: link.id, arrivalId: null });
+  const selection = { agencyId: organization, submissionPackage: {
+    schemaVersion: DRAFT_SCHEMA_VERSION, openCallLinkId: link.id, imageIds,
+  } };
+  const ready = { ...selection, submissionPackage: { ...selection.submissionPackage, measurementsConfirmed: true } };
+  const observe = async () => ({
+    application: await db("applications").where({ id: sent.body.id }).first(),
+    receipt: (await applicant(request(app).get("/api/talent/applications/" + sent.body.id + "/record")).expect(200)).body,
+    refused: (await preview(selection).expect(400)).body,
+    review: (await preview(ready).expect(200)).body,
+  });
+  const before = await observe();
+  expect(before.refused.errors.map(error => error.code)).toContain("event_measurements_required");
+  await choose(["photographer"], 0);
+  expect(await observe()).toEqual(before);
+  await choose(["photographer", "model"], 1);
+  expect(await observe()).toEqual(before);
+});

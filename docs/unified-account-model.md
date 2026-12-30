@@ -20,10 +20,15 @@ The opt-in entry point is `/app`. Keep existing logins, public portfolios and da
       { "id": "east-id", "name": "East", "membershipRole": "MEMBER" },
       { "id": "west-id", "name": "West", "membershipRole": "OWNER" }
     ],
-    "legacyDashboardPath": "/dashboard/agency"
+    "legacyDashboardPath": "/dashboard/agency",
+    "professions": [],
+    "professionsRevision": 0,
+    "suggestedProfession": null
   }
 }
 ```
+
+The [professions contract](ios-professions-api.md) defines the three profession fields. Only personal sessions can save them.
 
 Person and profile names may be null. A profile, when present, contains only its ID and display name. Its presence says nothing about public visibility. Use a neutral fallback when names are missing. Do not show email addresses as display names. Clear account data on logout and before displaying another person's session.
 
@@ -39,7 +44,7 @@ The team list describes active memberships. No item authorizes access to an inbo
 | Membership | An active agency_memberships row matching the actor and agency. The current agency session must still match its exact membership. Another active membership cannot rescue a revoked login. |
 | Representation | talent_representations links the professional to a representative by market and scope. It is deliberately excluded from membership resolution. |
 
-The [read model](../src/domains/account/context.js) and [route](../src/domains/account/routes.js) are additive. The [existing login code](../src/domains/auth/routes/auth.js) still assigns a legacy role. The [existing agency guard](../src/domains/agency/routes/agency-api-guard.js) still governs operational access. No table migration or permission expansion is required for this read.
+The [read model](../src/domains/account/context.js) and [route](../src/domains/account/routes.js) are additive. The [existing login code](../src/domains/auth/routes/auth.js) still assigns a legacy role. The [existing agency guard](../src/domains/agency/routes/agency-api-guard.js) still governs operational access. The original read required no table migration or permission expansion. Professions later added person-owned storage and still grant no permissions.
 
 ## Decisions for the next slice · proposed only
 
@@ -56,6 +61,6 @@ The [read model](../src/domains/account/context.js) and [route](../src/domains/a
 | Ren is represented in LA | Ren sees a personal profile and no staff affiliation from that relationship. | Ren can route modeling inquiries through a representative without granting editing rights. |
 | Jo works on two teams | Jo sees both active team names and their actual membership roles. | Opening a team's resource verifies access to that specific organization. |
 | Jo loses access to West | A West session fails closed even if East is active. | Recover into the personal app after reauthentication without silently acting for East. |
-| Alex models and photographs | Existing account data remains unchanged. | Two professions can coexist under one person. Never require model measurements for photography. |
+| Alex models and photographs | Alex can save both professions privately under one person. | Each profession gets relevant fields and tools. Never require model measurements for photography. |
 
 **Next review decision** — Test one person managing personal work and opening a team-owned resource from the same home. Keep the sender and owner visible in both contexts. Validate that journey before replacing the old dashboards.

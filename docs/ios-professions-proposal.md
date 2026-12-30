@@ -1,6 +1,6 @@
 # Multiple professions on one account
 
-Proposed for owner review. No schema or behavior changes in this document.
+Historical proposal. The owner approved its defaults. See the [implemented contract](ios-professions-api.md).
 
 The current iPhone entry prototype asks for one to three professions and leads with the first. Start with Model, Photographer, Stylist, Makeup, Hair and Creative direction. Use stable keys `model`, `photographer`, `stylist`, `makeup`, `hair` and `creative_direction`. The app can localize labels.
 

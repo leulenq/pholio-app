@@ -31,7 +31,7 @@ Store the credential in the device Keychain. Keep it out of logs, URLs, analytic
 
 Send `Authorization: Bearer <accessToken>` without cookies. Do not fabricate an Origin or send a Firebase token as the native bearer. Only the server's verified native request can skip the cookie write guard. The browser keeps its existing guard and login flow.
 
-The allowed requests cover account context, reading a public call and recording its arrival, reading the applicant profile and media sets, the talent applications routes, thread and unread reads, and deleting sessions through talent settings. Team operations and other APIs are outside this credential's scope.
+The allowed requests cover account context, [saving professions](ios-professions-api.md), reading a public call and recording its arrival, reading the applicant profile and media sets, the talent applications routes, thread and unread reads, and deleting sessions through talent settings. Team operations and other APIs are outside this credential's scope.
 
 - Access lasts one hour. After expiration only renewal and device sign-out remain available for the device's seven-day renewal window.
 - Renew through the same POST, with the current bearer and a refreshed Firebase ID token for the same user. Serialize renewals. A successful exchange rotates the secret, resets both deadlines and keeps the device ID. Replace the Keychain entry immediately. Losing the response can require interactive sign-in.

@@ -104,6 +104,7 @@ test("representation does not grant team membership or reveal private profile fi
     person: { id: person, displayName: "Ren" },
     profile: { id: profile, displayName: "Ren Lane" },
     organizations: [], legacyDashboardPath: "/dashboard/talent",
+    professions: [], professionsRevision: 0, suggestedProfession: "model",
   } });
 });
 
@@ -117,6 +118,7 @@ test("an agency login resolves the member, with only their active memberships an
       { id: agency, name: "West", membershipRole: "MEMBER" },
     ],
     legacyDashboardPath: "/dashboard/agency",
+    professions: [], professionsRevision: 0, suggestedProfession: null,
   });
 });
 

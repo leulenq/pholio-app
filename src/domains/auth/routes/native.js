@@ -23,6 +23,7 @@ function applicantPath(req) {
   if (req.method === "GET") {
     return /^\/api\/(?:account\/context|public\/open-call\/[^/]+|talent\/(?:profile|media\/sets|messages\/(?:threads|unread-count)))$/.test(path);
   }
+  if (req.method === "PUT") return path === "/api/account/professions";
   if (req.method === "POST") return /^\/api\/public\/open-call\/[^/]+\/arrival$/.test(path);
   return req.method === "DELETE" && /^\/api\/talent\/settings\/sessions(?:\/[^/]+)?$/.test(path);
 }

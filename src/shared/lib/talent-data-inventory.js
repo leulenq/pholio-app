@@ -497,6 +497,24 @@ const TALENT_DATA_INVENTORY = [
     notes:
       "Historical share-link records from the retired Intel feature; bearer tokens are never exported.",
   },
+  {
+    key: "person_professions",
+    table: "person_professions",
+    scope: "user",
+    column: "user_id",
+    cascade: "fk",
+    exportMode: "full",
+    notes: "Private professions the person chose. Position 0 leads.",
+  },
+  {
+    key: "person_profession_revisions",
+    table: "person_profession_revisions",
+    scope: "user",
+    column: "user_id",
+    single: true,
+    cascade: "fk",
+    exportMode: "full",
+  },
 ];
 
 /** Inventory entries with no DB-level cascade — deletion must clean these up explicitly. */

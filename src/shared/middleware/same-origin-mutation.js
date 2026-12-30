@@ -4,6 +4,7 @@ const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 // Pholio app origin, so both the custom header and a recognized Origin/Referer
 // are required.
 const PROTECTED_API_PREFIXES = [
+  "/api/account",
   "/api/agency",
   "/api/talent",
   "/api/reply",
@@ -110,6 +111,8 @@ function sendSameOriginError(res, reason) {
 
 function sameOriginMutationGuard(options = {}) {
   const enabled = options.enabled !== false;
+  // Route-level use: the matched route decides, so path aliases cannot skip it.
+  const alwaysProtect = options.alwaysProtect === true;
   const allowedOrigins = options.allowedOrigins || getAllowedAppOrigins();
   const allowedSessionOrigins =
     options.allowedSessionOrigins || getAllowedSessionOrigins();
@@ -118,8 +121,8 @@ function sameOriginMutationGuard(options = {}) {
     if (!enabled || SAFE_METHODS.has(req.method)) return next();
 
     const pathname = (req.originalUrl || req.path || "").split("?")[0];
-    const headerOnly = isHeaderOnlyApiPath(pathname);
-    if (!headerOnly && !isProtectedApiPath(pathname)) return next();
+    const headerOnly = !alwaysProtect && isHeaderOnlyApiPath(pathname);
+    if (!alwaysProtect && !headerOnly && !isProtectedApiPath(pathname)) return next();
 
     if (req.get(REQUEST_HEADER) !== REQUEST_HEADER_VALUE) {
       return sendSameOriginError(res, "missing_request_header");
