@@ -760,7 +760,7 @@ app.use((req, res, next) => {
 // Authenticated dashboard APIs return account-scoped data and must never be
 // stored by browser/shared caches. Scoped to the authenticated API mounts
 // only — public/static asset routes are untouched.
-app.use(["/api/talent", "/api/agency", "/api/internal"], (req, res, next) => {
+app.use(["/api/talent", "/api/agency", "/api/internal", "/api/account"], (req, res, next) => {
   res.set("Cache-Control", "private, no-store");
   next();
 });
@@ -904,6 +904,7 @@ app.use("/", require("./domains/events/routes/pick-share"));
 app.use("/", internalAgencyRequestRoutes);
 // Platform-staff read of the event-casting funnel. Never agency-facing.
 app.use("/", require("./domains/internal/routes/event-funnel"));
+app.use("/api/account", require("./domains/account/routes"));
 app.use("/api", apiRoutes);
 app.use("/api/public/opencall", require("./domains/opencall/routes"));
 app.use("/api/public/registry", publicRegistryLimiter);
@@ -1004,6 +1005,7 @@ if (
 // while marketing pages are served from a separate domain (www.pholio.studio)
 app.get(
   [
+    "/app",
     "/dashboard",
     "/dashboard/*",
     "/onboarding",
